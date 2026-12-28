@@ -2,7 +2,7 @@
 
 ## Playing (no build needed)
 
-1. Download [downloads/SuperMetroid-Vita-r23.vpk](downloads/SuperMetroid-Vita-r23.vpk) (v0.5.0) and
+1. Download [downloads/SuperMetroid-Vita-r24.vpk](downloads/SuperMetroid-Vita-r24.vpk) (v0.5.1) and
    install it with **VitaShell** (highlight the file → Cross → Yes).
 2. Put **your own** legally dumped ROM in `ux0:data/SuperMetroidRecomp/`.
    The supported dump is `Super Metroid (Japan, USA) (En,Ja).sfc`; a single `.sfc` or `.smc`
@@ -91,7 +91,7 @@ cmake -G Ninja -S . -B build-vita \
 cmake --build build-vita -j"$(nproc)"
 ```
 
-The result is `build-vita/SuperMetroid-Vita-r23.vpk` (the tag comes from `SM_VITA_BUILD` in `CMakeLists.txt`). Install it as above.
+The result is `build-vita/SuperMetroid-Vita-r24.vpk` (the tag comes from `SM_VITA_BUILD` in `CMakeLists.txt`). Install it as above.
 
 ## Troubleshooting
 

@@ -5,7 +5,7 @@ A **PS Vita port** of [mstan's SuperMetroidRecomp](https://github.com/mstan/Supe
 
 ## Quick Start
 
-- **Download v0.5.0:** [downloads/SuperMetroid-Vita-r23.vpk](downloads/SuperMetroid-Vita-r23.vpk)
+- **Download v0.5.1:** [downloads/SuperMetroid-Vita-r24.vpk](downloads/SuperMetroid-Vita-r24.vpk)
   (also on the [Releases page](https://github.com/DarthSully/SuperMetroid-Slopified-Vita-Port/releases)).
   Install it with VitaShell.
 - **ROM:** you need your own legally dumped `Super Metroid (Japan, USA) (En,Ja).sfc`, placed in
@@ -13,6 +13,11 @@ A **PS Vita port** of [mstan's SuperMetroidRecomp](https://github.com/mstan/Supe
 - **Setup, controls and building:** [SETUP.md](SETUP.md). **All changes and known issues:**
   [CHANGELOG.md](CHANGELOG.md).
 - Non-commercial use only (PolyForm Noncommercial 1.0.0, see [LICENSE](LICENSE)).
+
+## What's new in v0.5.1
+
+- **Fixed: the game froze at Phantoon's first eye-opening attack** in the Wrecked Ship. This is
+  mstan's upstream fix, backported. Details in [CHANGELOG.md](CHANGELOG.md).
 
 ## What's new in v0.5.0
 
@@ -57,7 +62,8 @@ after the game saves, so closing with the PS button is safe.
 
 | Version | Build | Highlights |
 |---|---|---|
-| **v0.5.0** | r23 | Options menu, scaling modes, scanlines and CRT colour, rewind, quick save, faster sound, fewer hitches |
+| **v0.5.1** | r24 | Phantoon freeze fixed (upstream fix backported) |
+| v0.5.0 | r23 | Options menu, scaling modes, scanlines and CRT colour, rewind, quick save, faster sound, fewer hitches |
 | r21 | r21 | Much faster door transitions, native GXM renderer, 16:9 unpause fix |
 | r18 | r18 | First public release |
 

@@ -4,6 +4,29 @@ PS Vita port of [mstan's SuperMetroidRecomp](https://github.com/mstan/SuperMetro
 All credit for the recompilation, the framework and the widescreen renderer goes to the
 original authors — see [CREDITS.md](CREDITS.md).
 
+## v0.5.1 (r24) — 2026-12-28
+
+Download: [downloads/SuperMetroid-Vita-r24.vpk](downloads/SuperMetroid-Vita-r24.vpk)
+
+### Fix
+- **Phantoon no longer freezes the game at his first eye-opening attack** (Wrecked Ship).
+  His AI calls its flame-spawn code in bank `$A7` with a pushed long call. When that
+  call ran as compiled code, the shared dispatch routine left the CPU's program bank at
+  the caller's `$A0`, so Phantoon's next indirect jump landed on `$A0:CF5E` instead of
+  `$A7:CF5E`, hit a BRK at `$A0:CF60` and parked the game in the crash loop while the
+  music kept playing; the hang watchdog then closed the app after 10 seconds. The
+  dispatch routine now switches to the callee's bank for the call and restores the
+  caller's afterwards.
+- This is mstan's upstream fix (snesrecomp commit `3cbd954`, released in
+  SuperMetroidRecomp v0.3.13, upstream issue #28), backported to the Vita build. Thanks
+  to the player who reported it with a trace.
+- Checked on the desktop build of this code: before the fix the game froze as Phantoon's
+  AI reached his eye-opening step; with it, the fight ran for 90 seconds through the
+  eye-open and fireball-rain attacks. That run kept Samus invincible and did not attempt
+  to defeat Phantoon.
+
+Everything else is as in v0.5.0.
+
 ## v0.5.0 (r23) — 2026-12-28
 
 Download: [downloads/SuperMetroid-Vita-r23.vpk](downloads/SuperMetroid-Vita-r23.vpk)
