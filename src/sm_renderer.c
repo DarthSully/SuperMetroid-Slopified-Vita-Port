@@ -1920,7 +1920,10 @@ static void draw_line(const SmDrawCtx *c, int y, unsigned slot) {
   memcpy(&scanout, l->registers, PPU_SAVESTATE_REGS_SIZE);
   uint8_t brightness[32];
   for (unsigned c = 0; c < 32; ++c)
-    brightness[c] = (uint8_t)(((c << 3) | (c >> 2)) * (scanout.inidisp & 15) / 15);
+  {
+    unsigned v = ((c << 3) | (c >> 2)) * (scanout.inidisp & 15) / 15;
+    brightness[c] = g_ppu_curve_on ? g_ppu_output_curve[v] : (uint8_t)v;
+  }
   /* The IRQ status band is an opaque screen-space composite. Moving its
    * three column groups together retains HUD OBJ icons, palette effects
    * and energy digits without moving similarly shaped world sprites. */
@@ -2029,6 +2032,13 @@ static void draw_line(const SmDrawCtx *c, int y, unsigned slot) {
                        viewport.width, bg_rows[layer]);
         bg_row_ready[layer] = true;
       }
+  /* Message boxes switch BG3 to a 32-tile map (BG3SC $58) that repeats
+   * every 256 pixels; drawn into the margins it shows copies of the box. */
+  if (mode == 1 && bg_row_ready[2] && scanout.bgXsc[2] == 0x58 && viewport.extra) {
+    memset(bg_rows[2], 0, (size_t)viewport.extra * sizeof(bg_rows[2][0]));
+    memset(bg_rows[2] + viewport.extra + 256, 0,
+           (size_t)viewport.extra * sizeof(bg_rows[2][0]));
+  }
   uint8_t windows[6][SM_MAX_WIDTH];
   unsigned windowed = scanout.screenWindowed[0] | scanout.screenWindowed[1];
   for (int w = 0; w < 6; ++w) {

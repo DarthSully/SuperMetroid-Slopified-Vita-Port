@@ -320,6 +320,8 @@ void RtlReadSram();
 int RtlWriteSram(void);
 void RtlSramAutoFlush(void);
 int RtlTryWriteSram(void);
+int RtlTryWriteSramFrom(const uint8 *data, int size);
+int rtl_sram_write_async(const uint8 *data, int size);
 /* Save-directory root for SRAM + savestate slots. Default "saves". Netplay
  * guests use "saves/netplay" so host-driven sync cannot clobber personal files.
  * Pass NULL/"" to restore the default. */

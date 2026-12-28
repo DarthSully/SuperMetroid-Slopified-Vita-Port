@@ -1009,4 +1009,10 @@ bool PpuSetWidescreenLayerElasticSplitBandSlot(
     uint16_t left_elastic_x0, uint16_t left_elastic_x1,
     uint16_t right_elastic_x0, uint16_t right_elastic_x1);
 
+/* Output tone curve (8-bit in, 8-bit out) applied after INIDISP brightness;
+ * NULL restores identity. */
+extern uint8_t g_ppu_output_curve[256];
+extern volatile int g_ppu_curve_on;
+void ppu_set_output_curve(const uint8_t *curve);
+
 #endif

@@ -353,19 +353,39 @@ static void ProfileEnd(unsigned stage, double start) {
   }
   ++g_timings[stage].count;
 }
+/* Periodic log lines (perf windows, heartbeat). A port can replace this to
+ * write them off the game thread: a slow memory-card write must never stall
+ * a frame. */
+#ifdef __vita__
+bool g_vita_vsync_pacing = true;
+/* Runtime switches from the port's options menu: the [perf] log lines and
+ * the on-screen readout. Either one turns timing collection on. */
+bool g_vita_perf_log, g_vita_perf_hud;
+#endif
+__attribute__((weak)) void snesrecomp_log_line(const char *fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  vfprintf(stderr, fmt, ap);
+  va_end(ap);
+  fflush(stderr);
+}
 /* SNESRECOMP_PERF=1: a per-window breakdown every 300 simulated frames,
  * printed live (a handheld app is killed, never reaching the exit summary). */
-static void PrintPerfWindow(unsigned frame) {
+static unsigned long long g_perf_missed_presents;
+void interp_hot_report(void (*log)(const char *fmt, ...), unsigned frames);
+static void PrintPerfWindow(unsigned frame, bool print) {
+  static double s_session_start;
+  static unsigned long long s_missed;
   static double s_window_start;
   static unsigned s_window_frame;
   extern unsigned long long g_interp_bridge_steps, g_interp_bridge_bounces;
   static unsigned long long s_steps, s_bounces;
   double now = MonotonicSeconds();
-  if (s_window_start > 0 && frame > s_window_frame) {
+  if (print && s_window_start > 0 && frame > s_window_frame) {
     double n = (double)(frame - s_window_frame);
     double guest = g_timings[kProfileGuest].total * 1000 / n;
     double ppu = g_perf_ppu_s * 1000 / n, apu = g_perf_apu_s * 1000 / n;
-    fprintf(stderr,
+    snesrecomp_log_line(
         "[perf] f=%u sim_fps=%.1f | ms/frame: guest=%.2f raster=%.2f (prep=%.2f draw=%.2f [irq=%.2f ppu=%.2f] note=%.2f) "
         "apu(all)=%.2f [bg=%.2f lockw=%.2f] dma=%.2f compose=%.2f [wait=%.2f copy=%.2f] present=%.2f events=%.2f wait=%.2f | interp_steps/f=%.0f aot_calls/f=%.0f\n",
         frame, n / (now - s_window_start), guest, g_timings[kProfileRaster].total * 1000 / n,
@@ -376,8 +396,21 @@ static void PrintPerfWindow(unsigned frame) {
         g_timings[kProfilePresent].total * 1000 / n, g_timings[kProfileEvents].total * 1000 / n,
         g_timings[kProfileWait].total * 1000 / n,
         (double)(g_interp_bridge_steps - s_steps) / n, (double)(g_interp_bridge_bounces - s_bounces) / n);
-    fflush(stderr);
+    if (s_session_start <= 0) s_session_start = s_window_start;
+    snesrecomp_log_line(
+        "[perf+] t=%.1fs | frame gaps: <=18ms=%u <=25ms=%u <=35ms=%u >35ms=%u max=%.1fms"
+        " | oversleep=%.2fms/f (>2ms: %u) | present blocked=%u missed=%llu"
+        " | audio underflows=%u | dsp=%.2fms/f\n",
+        now - s_session_start, g_perf_frame_hist[0], g_perf_frame_hist[1], g_perf_frame_hist[2],
+        g_perf_frame_hist[3], g_perf_frame_max_ms, g_perf_oversleep_s * 1000 / n, g_perf_oversleep_n,
+        g_perf_present_blocked_n, g_perf_missed_presents - s_missed, g_perf_audio_underflows,
+        g_perf_dsp_s * 1000 / n);
+    interp_hot_report(snesrecomp_log_line, (unsigned)n);
   }
+  s_missed = g_perf_missed_presents;
+  g_perf_dsp_s = g_perf_oversleep_s = 0; g_perf_frame_max_ms = 0;
+  g_perf_audio_underflows = g_perf_oversleep_n = g_perf_present_blocked_n = 0;
+  for (unsigned i = 0; i < 4; ++i) g_perf_frame_hist[i] = 0;
   for (unsigned i = 0; i < kProfileCount; ++i) g_timings[i].total = 0;
   g_perf_apu_bg_s = g_perf_dma_s = g_perf_apulock_s = 0;
   g_perf_ppu_s = g_perf_apu_s = g_perf_irq_s = g_perf_prep_s = g_perf_draw_s = g_perf_note_s = 0;
@@ -385,6 +418,84 @@ static void PrintPerfWindow(unsigned frame) {
   s_steps = g_interp_bridge_steps; s_bounces = g_interp_bridge_bounces;
   s_window_start = now; s_window_frame = frame;
 }
+#ifdef __vita__
+#include "snes_osd.h"
+/* On-screen readout, refreshed every 30 frames from the running totals
+ * (which PrintPerfWindow resets every 300). */
+static void PerfHudUpdate(unsigned frame) {
+  static unsigned last_frame;
+  static double last_guest, last_apu, last_compose;
+  static unsigned last_slow, last_under;
+  const double guest = g_timings[kProfileGuest].total, apu = g_perf_apu_bg_s;
+  const double compose = g_timings[kProfileCompose].total;
+  const unsigned slow = g_perf_frame_hist[1] + g_perf_frame_hist[2] + g_perf_frame_hist[3];
+  const unsigned under = g_perf_audio_underflows;
+  if (frame <= last_frame || frame - last_frame >= 30) {
+    if (guest < last_guest || apu < last_apu || compose < last_compose ||
+        slow < last_slow || under < last_under)
+      last_guest = last_apu = last_compose = 0, last_slow = last_under = 0;
+    const double n = frame > last_frame && last_frame ? (double)(frame - last_frame) : 0;
+    if (n > 0) {
+      char text[64];
+      /* Short enough for a 256-pixel field: game, sound and draw ms per
+       * frame, then frames over 18 ms and audio underflows in the window. */
+      snprintf(text, sizeof(text), "G%.1f S%.1f D%.1f slow%u crk%u",
+               (guest - last_guest) * 1000 / n, (apu - last_apu) * 1000 / n,
+               (compose - last_compose) * 1000 / n, slow - last_slow, under - last_under);
+      snes_osd_set_extra(text);
+    }
+    last_frame = frame;
+    last_guest = guest; last_apu = apu; last_compose = compose;
+    last_slow = slow; last_under = under;
+  }
+}
+#endif
+/* One line per frame over 35 ms: where that frame's time went, from the
+ * running totals' change since the frame before it. */
+__attribute__((weak)) int snesrecomp_game_state_code(void) { return -1; }
+static struct {
+  double guest, raster, compose, cwait, present, events, wait, apu_bg, apulock, dma;
+  unsigned long long steps, bounces;
+} s_slow_mark;
+
+static void PerfSlowFrameMark(void) {
+  extern unsigned long long g_interp_bridge_steps, g_interp_bridge_bounces;
+  s_slow_mark.guest = g_timings[kProfileGuest].total;
+  s_slow_mark.raster = g_timings[kProfileRaster].total;
+  s_slow_mark.compose = g_timings[kProfileCompose].total;
+  s_slow_mark.present = g_timings[kProfilePresent].total;
+  s_slow_mark.events = g_timings[kProfileEvents].total;
+  s_slow_mark.wait = g_timings[kProfileWait].total;
+  s_slow_mark.cwait = g_perf_cwait_s;
+  s_slow_mark.apu_bg = g_perf_apu_bg_s;
+  s_slow_mark.apulock = g_perf_apulock_s;
+  s_slow_mark.dma = g_perf_dma_s;
+  s_slow_mark.steps = g_interp_bridge_steps;
+  s_slow_mark.bounces = g_interp_bridge_bounces;
+}
+
+static void PerfLogSlowFrame(unsigned frame, double ms) {
+  extern unsigned long long g_interp_bridge_steps, g_interp_bridge_bounces;
+  /* A window reset (every 300 frames) zeroes the totals mid-frame. */
+  if (g_timings[kProfileGuest].total < s_slow_mark.guest) return;
+#define D(now, then) (((now) - (then)) * 1000)
+  snesrecomp_log_line(
+      "[slow] f=%u %.0fms gs=%02X | guest=%.1f raster=%.1f compose=%.1f [wait=%.1f] present=%.1f "
+      "events=%.1f wait=%.1f | apu_bg=%.1f apulock=%.1f dma=%.1f | interp=%llu aot=%llu\n",
+      frame, ms, snesrecomp_game_state_code() & 0xFF,
+      D(g_timings[kProfileGuest].total, s_slow_mark.guest),
+      D(g_timings[kProfileRaster].total, s_slow_mark.raster),
+      D(g_timings[kProfileCompose].total, s_slow_mark.compose),
+      D(g_perf_cwait_s, s_slow_mark.cwait),
+      D(g_timings[kProfilePresent].total, s_slow_mark.present),
+      D(g_timings[kProfileEvents].total, s_slow_mark.events),
+      D(g_timings[kProfileWait].total, s_slow_mark.wait),
+      D(g_perf_apu_bg_s, s_slow_mark.apu_bg), D(g_perf_apulock_s, s_slow_mark.apulock),
+      D(g_perf_dma_s, s_slow_mark.dma),
+      g_interp_bridge_steps - s_slow_mark.steps, g_interp_bridge_bounces - s_slow_mark.bounces);
+#undef D
+}
+
 static void WaitUntil(double deadline) {
   double profile_start = ProfileStart();
   /* Short deadline wait: a fixed 1ms sleep on every presentation-only
@@ -397,6 +508,11 @@ static void WaitUntil(double deadline) {
     else
       SDL_Delay(0);
     now = MonotonicSeconds();
+  }
+  if (g_perf_on && deadline > 0) {
+    double over = now - deadline;
+    g_perf_oversleep_s += over;
+    if (over > 0.002) ++g_perf_oversleep_n;
   }
   ProfileEnd(kProfileWait, profile_start);
 }
@@ -453,6 +569,14 @@ static struct RendererFuncs g_renderer_funcs;
 /* Set by the hotkeys; consumed once in the frame loop. */
 static int g_savestate_menu_hotkey;
 static int g_rewind_hotkey;
+/* For a port's own menu: open the rewind filmstrip on the next frame, and
+ * switch recording on or off with the host's depth and interval. */
+void snesrecomp_host_request_rewind(void) { g_rewind_hotkey = 1; }
+void snesrecomp_host_set_rewind(int enabled, int depth, int interval) {
+  snes_rewind_set_defaults(enabled, depth, interval);
+  snes_rewind_shutdown();
+  snes_rewind_configure();
+}
 static int g_open_launcher_hotkey;   /* in_game_launcher only */
 static uint64_t g_state_generation;
 
@@ -1541,7 +1665,9 @@ static void DrawPpuFrameWithPerf(void) {
 
   ProfileEnd(kProfileCompose, profile_start);
   profile_start = ProfileStart();
+  double present_t0 = g_perf_on ? MonotonicSeconds() : 0;
   g_renderer_funcs.EndDraw();
+  if (g_perf_on && MonotonicSeconds() - present_t0 > 0.004) ++g_perf_present_blocked_n;
   ProfileEnd(kProfilePresent, profile_start);
   RecordFrameTiming(g_present_frame);
 }
@@ -1895,6 +2021,19 @@ static void OverlaySelftestPadTick(unsigned pump) {
   }
 }
 
+/* A port's own options panel. The port opens it from the input word, draws a
+ * 512x448 panel, and navigates it with the pad; the host freezes the guest
+ * and presents it exactly like the save-state browser. */
+__attribute__((weak)) int snesrecomp_game_menu_poll_open(uint32 inputs) { (void)inputs; return 0; }
+__attribute__((weak)) int snesrecomp_game_menu_is_open(void) { return 0; }
+__attribute__((weak)) void snesrecomp_game_menu_poll_nav(uint32 inputs, uint32 ticks_ms) {
+  (void)inputs; (void)ticks_ms;
+}
+__attribute__((weak)) int snesrecomp_game_menu_image(const uint32_t **px, int *w, int *h) {
+  (void)px; (void)w; (void)h; return 0;
+}
+__attribute__((weak)) void snesrecomp_game_menu_close(void) {}
+
 /* Present a frozen field with an overlay on top, WITHOUT running guest code.
  *
  * The draw buffer is requested at the panel's own resolution (512x448, twice
@@ -1907,10 +2046,16 @@ static void OverlaySelftestPadTick(unsigned pump) {
  * shapes: the save-state browser is an opaque full-rect panel, the rewind
  * filmstrip belongs across the bottom third of the frame, annotating the
  * moment it describes. */
+/* Called on every frozen-overlay present, so a port's hang watchdog can tell
+ * an open menu (no game frames, by design) from a hang. */
+__attribute__((weak)) void snesrecomp_host_alive(void) {}
+
 static void PresentFrozenWithOverlay(void) {
+  snesrecomp_host_alive();
   const uint32_t *panel = NULL;
   int pw = 0, ph = 0;
-  int is_menu = snes_savestate_menu_overlay_image(&panel, &pw, &ph) && panel;
+  int is_menu = (snesrecomp_game_menu_image(&panel, &pw, &ph) && panel) ||
+                (snes_savestate_menu_overlay_image(&panel, &pw, &ph) && panel);
   if (!is_menu && !(snes_rewind_overlay_image(&panel, &pw, &ph) && panel))
     panel = NULL;
 
@@ -1924,38 +2069,50 @@ static void PresentFrozenWithOverlay(void) {
   const int base_h = g_frozen_h > 0 ? g_frozen_h : g_snes_height;
   const int draw_w = base_w * 2;
   const int draw_h = base_h * 2;
-  uint8 *pixel_buffer = 0;
-  int pitch = 0;
-
-  g_renderer_funcs.BeginDraw(draw_w, draw_h, &pixel_buffer, &pitch);
-  if (!pixel_buffer) {
+  /* Composite in ordinary memory, then copy once into the draw buffer: the
+   * panel blend reads the buffer back, and a streaming texture can be
+   * uncached (on the Vita every read-back cost a fifth of a second a pump). */
+  static uint8 *s_compose;
+  static size_t s_compose_cap;
+  uint8 *target = 0;
+  int target_pitch = 0;
+  g_renderer_funcs.BeginDraw(draw_w, draw_h, &target, &target_pitch);
+  if (!target) {
     g_renderer_funcs.EndDraw();
     return;
   }
+  const int pitch = draw_w * 4;
+  const size_t need = (size_t)pitch * (size_t)draw_h;
+  if (need > s_compose_cap) {
+    uint8 *grown = realloc(s_compose, need);
+    if (grown) { s_compose = grown; s_compose_cap = need; }
+  }
+  uint8 *pixel_buffer = s_compose_cap >= need ? s_compose : target;
+  const int compose_pitch = pixel_buffer == target ? target_pitch : pitch;
 
   if (g_frozen_w > 0 && g_frozen_h > 0)
-    snes_ovl_upscale_frame(pixel_buffer, pitch, draw_w, draw_h,
+    snes_ovl_upscale_frame(pixel_buffer, compose_pitch, draw_w, draw_h,
                            (const uint32_t *)g_frozen_frame,
                            g_frozen_w * 4, g_frozen_w, g_frozen_h);
   else
-    memset(pixel_buffer, 0, (size_t)draw_h * (size_t)pitch);
+    memset(pixel_buffer, 0, (size_t)draw_h * (size_t)compose_pitch);
 
   if (panel) {
     if (is_menu) {
       /* EndDraw applies SNES pixel-aspect correction to this buffer. Keep
        * the menu's stock proportions before that presentation step. */
-      snes_ovl_blit_panel(pixel_buffer, pitch, draw_w, draw_h, panel, pw, ph);
+      snes_ovl_blit_panel(pixel_buffer, compose_pitch, draw_w, draw_h, panel, pw, ph);
     } else {
       /* Full width, anchored to the bottom, at the strip's own height when
        * it fits (1:1 on the stock field, so its text stays crisp), else
        * scaled to the bottom third the way the other ports place it. */
       const int strip_h = ph > 0 && ph <= draw_h / 2 ? ph : draw_h / 3;
-      snes_ovl_blit_panel_rect(pixel_buffer, pitch, draw_w, draw_h,
+      snes_ovl_blit_panel_rect(pixel_buffer, compose_pitch, draw_w, draw_h,
                                panel, pw, ph,
                                0, draw_h - strip_h, draw_w, strip_h);
     }
   }
-  ComposeOsd(pixel_buffer, pitch, draw_w, draw_h, draw_w >= 512 ? 1 : 2);
+  ComposeOsd(pixel_buffer, compose_pitch, draw_w, draw_h, draw_w >= 512 ? 1 : 2);
   /* SNESRECOMP_OVERLAY_DUMP=<path> (browser) / SNESRECOMP_REWIND_DUMP=<path>
    * (filmstrip): write the composited overlay frame as a PPM. The overlays can only be driven by a human, so this is the only way
    * to check that a panel actually reaches the screen rather than inferring
@@ -1969,7 +2126,7 @@ static void PresentFrozenWithOverlay(void) {
       if (f) {
         fprintf(f, "P6\n%d %d\n255\n", draw_w, draw_h);
         for (int y = 0; y < draw_h; y++) {
-          const uint32_t *row = (const uint32_t *)(pixel_buffer + (size_t)y * (size_t)pitch);
+          const uint32_t *row = (const uint32_t *)(pixel_buffer + (size_t)y * (size_t)compose_pitch);
           for (int x = 0; x < draw_w; x++) {
             uint32_t p = row[x];
             fputc((p >> 16) & 0xFF, f); fputc((p >> 8) & 0xFF, f); fputc(p & 0xFF, f);
@@ -1983,6 +2140,10 @@ static void PresentFrozenWithOverlay(void) {
     }
   }
 
+    if (pixel_buffer != target)
+    for (int y = 0; y < draw_h; ++y)
+      memcpy(target + (size_t)y * (size_t)target_pitch,
+             pixel_buffer + (size_t)y * (size_t)pitch, (size_t)pitch);
   g_renderer_funcs.EndDraw();
 }
 
@@ -2020,6 +2181,36 @@ static void RunSavestateMenuLoop(bool *running) {
   OverlayNoteClosed();
   host_report_breadcrumb("save-state browser CLOSED after %u pumps - guest resuming",
                          frames);
+}
+
+static void GameMenuKeyDown(int key, int repeat) {
+  (void)repeat;
+  if (key == SDLK_ESCAPE || key == SDLK_BACKSPACE) snesrecomp_game_menu_close();
+}
+
+/* The port options panel's modal pump; the guest is frozen throughout. */
+static void RunGameMenuLoop(bool *running) {
+  unsigned frames = 0;
+  host_report_breadcrumb("options menu OPEN - guest frozen until it closes");
+  g_overlay_modal = true;
+  SetAudioPaused(true);
+  while (snesrecomp_game_menu_is_open() && *running) {
+    PumpOverlayEvents(running, &GameMenuKeyDown);
+    if (!*running)
+      snesrecomp_game_menu_close();
+    snesrecomp_game_menu_poll_nav(OverlayNavInputs(), SDL_GetTicks());
+    if (!snesrecomp_game_menu_is_open()) break;
+    PresentFrozenWithOverlay();
+#ifndef __vita__
+    SDL_Delay(8);   /* the Vita's vsync paces the loop already */
+#endif
+    frames++;
+  }
+  g_overlay_modal = false;
+  ResetAudioTimeline();
+  SetAudioPaused(g_paused);
+  OverlayNoteClosed();
+  host_report_breadcrumb("options menu CLOSED after %u pumps - guest resuming", frames);
 }
 
 static void RewindKeyDown(int key, int repeat) {
@@ -2305,6 +2496,10 @@ static bool SdlRenderer_Init(SDL_Window *window) {
   {
     const char *name = snesrecomp_sdl_renderer_name(renderer);
     host_report_breadcrumb("render driver in use: %s", name ? name : "(unknown)");
+    SDL_RendererInfo info;
+    if (SDL_GetRendererInfo(renderer, &info) == 0)
+      host_report_breadcrumb("renderer flags: 0x%x (vsync %s)", (unsigned)info.flags,
+                             (info.flags & SDL_RENDERER_PRESENTVSYNC) ? "on" : "off");
   }
 #endif
   if (kDebugFlag || HostGetenv("HOST_PROFILE") || HostGetenv("FRAME_TIMING")) {
@@ -2377,12 +2572,86 @@ static void SdlRenderer_BeginDraw(int width, int height, uint8 **pixels, int *pi
   }
 }
 
+#if defined(__vita__) && !SNESRECOMP_SDL3
+/* Sharp bilinear: a port returning k > 1 gets the frame scaled k times
+ * nearest into a target, which is then drawn linear into the viewport. */
+__attribute__((weak)) int snesrecomp_vita_prescale(void) { return 0; }
+static SDL_Texture *g_prescale_texture;
+static int g_prescale_width, g_prescale_height;
+
+static bool SdlRenderer_PresentPrescaled(int k) {
+  int w = g_sdl_renderer_rect.w * k, h = g_sdl_renderer_rect.h * k;
+  if (!g_prescale_texture || w != g_prescale_width || h != g_prescale_height) {
+    if (g_prescale_texture) SDL_DestroyTexture(g_prescale_texture);
+    g_prescale_texture = SDL_CreateTexture(g_renderer, SDL_PIXELFORMAT_ARGB8888,
+                                           SDL_TEXTUREACCESS_TARGET, w, h);
+    g_prescale_width = w;
+    g_prescale_height = h;
+    if (!g_prescale_texture) return false;
+    SDL_SetTextureBlendMode(g_prescale_texture, SDL_BLENDMODE_NONE);
+    SDL_SetTextureScaleMode(g_prescale_texture, SDL_ScaleModeLinear);
+  }
+  if (SDL_SetRenderTarget(g_renderer, g_prescale_texture) != 0) return false;
+  SDL_SetTextureScaleMode(g_texture, SDL_ScaleModeNearest);
+  SDL_RenderCopy(g_renderer, g_texture, &g_sdl_renderer_rect, NULL);
+  SDL_SetRenderTarget(g_renderer, NULL);
+  SDL_RenderClear(g_renderer);
+  SDL_RenderCopy(g_renderer, g_prescale_texture, NULL, &g_sdl_present_rect);
+  SDL_RenderPresent(g_renderer);
+  return true;
+}
+#endif
+
+#if defined(__vita__) && !SNESRECOMP_SDL3
+/* Scanlines for exact 2x vertical presentation: every second panel row of a
+ * SNES line is darkened by the alpha the port returns (0 = off). */
+__attribute__((weak)) int snesrecomp_vita_scanlines(void) { return 0; }
+static SDL_Texture *g_scanline_texture;
+static int g_scanline_height, g_scanline_alpha;
+
+static void SdlRenderer_DrawScanlines(void) {
+  const int a = snesrecomp_vita_scanlines();
+  const int h = g_sdl_present_rect.h;
+  if (a <= 0 || h != 2 * g_sdl_renderer_rect.h) return;
+  if (!g_scanline_texture || h != g_scanline_height || a != g_scanline_alpha) {
+    enum { kW = 8 };
+    if (g_scanline_texture) SDL_DestroyTexture(g_scanline_texture);
+    g_scanline_texture = SDL_CreateTexture(g_renderer, SDL_PIXELFORMAT_ARGB8888,
+                                           SDL_TEXTUREACCESS_STATIC, kW, h);
+    g_scanline_height = h;
+    g_scanline_alpha = a;
+    if (!g_scanline_texture) return;
+    uint32_t *rows = malloc((size_t)kW * h * sizeof(*rows));
+    if (!rows) return;
+    for (int y = 0; y < h; ++y)
+      for (int x = 0; x < kW; ++x)
+        rows[y * kW + x] = (y & 1) ? (uint32_t)a << 24 : 0;
+    SDL_UpdateTexture(g_scanline_texture, NULL, rows, kW * (int)sizeof(*rows));
+    free(rows);
+    SDL_SetTextureBlendMode(g_scanline_texture, SDL_BLENDMODE_BLEND);
+    SDL_SetTextureScaleMode(g_scanline_texture, SDL_ScaleModeNearest);
+  }
+  SDL_RenderCopy(g_renderer, g_scanline_texture, NULL, &g_sdl_present_rect);
+}
+#endif
+
 static void SdlRenderer_EndDraw(void) {
   SDL_UnlockTexture(g_texture);
+#if defined(__vita__) && !SNESRECOMP_SDL3
+  {
+    int k = snesrecomp_vita_prescale();
+    if (k > 1 && SdlRenderer_PresentPrescaled(k)) return;
+    SDL_SetTextureScaleMode(g_texture, g_config.linear_filtering
+                                           ? SDL_ScaleModeLinear : SDL_ScaleModeNearest);
+  }
+#endif
   SDL_RenderClear(g_renderer);
   /* SDL3's SDL_RenderTexture takes SDL_FRect, not SDL_Rect. */
   snesrecomp_sdl_render_texture(g_renderer, g_texture, &g_sdl_renderer_rect,
                                 &g_sdl_present_rect);
+#if defined(__vita__) && !SNESRECOMP_SDL3
+  SdlRenderer_DrawScanlines();
+#endif
   SDL_RenderPresent(g_renderer);
 }
 
@@ -3884,6 +4153,11 @@ error_reading:;
   SnesHostClock video_clock;
   double presentation_hz = WantedPresentationHz(DisplayRefresh());
   if (presentation_hz <= 0) presentation_hz = g_simulation_hz;
+  host_report_breadcrumb("pacing: display %.3f Hz, presentation %.3f Hz, simulation %.4f Hz, swap interval %d",
+                         DisplayRefresh(), presentation_hz, g_simulation_hz, VSyncInterval());
+#ifdef __vita__
+  host_report_breadcrumb("pacing mode: %s", g_vita_vsync_pacing ? "vsync" : "timer");
+#endif
   snes_host_clock_reset(&video_clock, MonotonicSeconds(), g_simulation_hz, presentation_hz);
   double next_display_check = 0;
 
@@ -3907,6 +4181,27 @@ error_reading:;
       g_profile = true;
       profile_window_start = MonotonicSeconds();
     }
+#ifdef __vita__
+    {
+      const bool want = g_vita_perf_log || g_vita_perf_hud;
+      if (want && !g_perf_on) {
+        g_perf_on = 1;
+        g_profile = true;
+        PrintPerfWindow(frameCtr, false);
+      } else if (!want && g_perf_on) {
+        g_perf_on = 0;
+        g_profile = false;
+      }
+      static bool hud_shown;
+      if (g_vita_perf_hud) {
+        PerfHudUpdate(frameCtr);
+        hud_shown = true;
+      } else if (hud_shown) {
+        snes_osd_set_extra(NULL);
+        hud_shown = false;
+      }
+    }
+#endif
     if (g_state_generation != RtlStateGeneration()) {
       ResetAudioTimeline();
       snes_rewind_shutdown();
@@ -4117,6 +4412,11 @@ error_reading:;
      * gets re-presented between simulated frames from the captured field;
      * everyone else presents once per simulated frame. */
     bool paced_realtime = !g_turbo && !g_config.disable_frame_delay;
+#ifdef __vita__
+    /* Vsync paces the Vita: one simulated frame per display refresh. The
+     * 60.1 Hz timer beat against the 60.0 Hz display and dropped frames. */
+    if (g_vita_vsync_pacing) paced_realtime = false;
+#endif
     bool paced_custom = PresentationDecoupled() && paced_realtime;
     double video_now = MonotonicSeconds();
     if (video_now >= next_display_check) {
@@ -4269,6 +4569,13 @@ error_reading:;
       continue;   /* guest was frozen: no frame to run or present */
     }
     g_open_launcher_hotkey = 0;
+    if (!snes_rewind_is_open() && !snes_savestate_menu_is_open() &&
+        snesrecomp_game_menu_poll_open(human)) {
+      RunGameMenuLoop(&running);
+      if (!running) break;
+      GameReset();
+      continue;   /* guest was frozen: no frame to run or present */
+    }
     if ((g_rewind_hotkey || PadGesturePressed(&g_rewind_gesture)) && !snes_rewind_is_open() &&
         !snes_savestate_menu_is_open()) {
       /* Refused during netplay by snes_rewind_open() itself: one machine
@@ -4306,6 +4613,17 @@ error_reading:;
     inputs |= debug_server_get_controller_inputs();
     double profile_start = ProfileStart();
     double guest_start = MonotonicSeconds();
+    if (g_perf_on) {
+      static double s_last_frame_start;
+      if (s_last_frame_start > 0) {
+        double ms = (guest_start - s_last_frame_start) * 1000;
+        ++g_perf_frame_hist[ms <= 18 ? 0 : ms <= 25 ? 1 : ms <= 35 ? 2 : 3];
+        if (ms > g_perf_frame_max_ms) g_perf_frame_max_ms = ms;
+        if (ms > 35 && !g_overlay_modal) PerfLogSlowFrame(frameCtr, ms);
+      }
+      s_last_frame_start = guest_start;
+      PerfSlowFrameMark();
+    }
     PushExtraSeats();
     if (game->before_run_frame) game->before_run_frame();
     g_audio_producer_active = paced_realtime && g_audio_device != 0;
@@ -4352,8 +4670,10 @@ error_reading:;
 
     if (frameCtr == 1)
       host_report_breadcrumb("first frame simulated");
-    else if (frameCtr % 3600 == 0)   /* ~once a minute at 60 fps */
-      host_report_breadcrumb("heartbeat: frame=%u", frameCtr);
+    else if (frameCtr % 3600 == 0) {  /* ~once a minute at 60 fps */
+      host_report_note("heartbeat: frame=%u", frameCtr);
+      snesrecomp_log_line("[host] heartbeat: frame=%u\n", frameCtr);
+    }
     g_snes->disableRender = g_turbo && (frameCtr & 0xf) != 0;
     snes_osd_set_turbo(g_turbo);
 
@@ -4390,7 +4710,14 @@ error_reading:;
       ++presentations;
       snes_host_clock_presentation_done(&video_clock, presented_at);
     }
-    if (g_perf_on && g_profile && frameCtr % 300 == 0) PrintPerfWindow(frameCtr);
+    if (g_perf_on && g_profile && frameCtr % 300 == 0) {
+      g_perf_missed_presents = video_clock.missed_presentations;
+#ifdef __vita__
+      PrintPerfWindow(frameCtr, g_vita_perf_log);
+#else
+      PrintPerfWindow(frameCtr, true);
+#endif
+    }
     if (run_frames && frameCtr >= run_frames) {
       running = false;
       exit_reason = "RUN_FRAMES reached";

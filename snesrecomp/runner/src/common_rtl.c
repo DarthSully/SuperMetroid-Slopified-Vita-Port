@@ -9,6 +9,10 @@ int g_perf_on;
 double g_perf_ppu_s, g_perf_apu_s, g_perf_irq_s, g_perf_prep_s, g_perf_draw_s, g_perf_note_s;
 double g_perf_cwait_s, g_perf_ccopy_s;
 double g_perf_apu_bg_s, g_perf_dma_s, g_perf_apulock_s;
+double g_perf_dsp_s, g_perf_oversleep_s;
+unsigned g_perf_audio_underflows, g_perf_oversleep_n, g_perf_present_blocked_n;
+unsigned g_perf_frame_hist[4];
+double g_perf_frame_max_ms;
 #include "save_state_slots.h"
 #include "apu_frame_clock.h"
 #include "common_cpu_infra.h"
@@ -2603,6 +2607,7 @@ static void rtl_render_native(Dsp *dsp, int16 *out, int frames) {
     s_render_phase = 0;
     s_render_fade_out = RTL_AUDIO_FADE_FRAMES;
     audio_trace_on_output_underflow(available, (uint32_t)(frames - usable));
+    ++g_perf_audio_underflows;
     rtl_render_wait(out + usable*2, frames - usable);
   }
 }
@@ -2762,8 +2767,10 @@ void RtlReadSram(void) {
   }
 }
 
-int RtlTryWriteSram(void) {
-  if (!g_sram || g_sram_size <= 0)
+int RtlTryWriteSram(void) { return RtlTryWriteSramFrom(g_sram, g_sram_size); }
+
+int RtlTryWriteSramFrom(const uint8 *data, int size) {
+  if (!data || size <= 0)
     return 1;
   char path[128], bak[140], tmp[140];
   RtlEnsureSaveDir();
@@ -2775,7 +2782,7 @@ int RtlTryWriteSram(void) {
     fprintf(stderr, "Unable to write %s\n", tmp);
     return 0;
   }
-  int ok = fwrite(g_sram, 1, g_sram_size, f) == (size_t)g_sram_size;
+  int ok = fwrite(data, 1, size, f) == (size_t)size;
   ok = ok && fflush(f) == 0;
 #ifdef _WIN32
   ok = ok && _commit(_fileno(f)) == 0;
@@ -2837,8 +2844,16 @@ void RtlSramAutoFlush(void) {
   if (stable_frames < 0) return;
   if (++stable_frames < 30) return;
   stable_frames = -1;
+  if (rtl_sram_write_async(g_sram, g_sram_size)) return;
   if (RtlTryWriteSram())
     fprintf(stderr, "[saves] battery SRAM written\n");
+}
+
+/* A port may queue the write on a background thread (returns 1); the copy
+ * is taken before returning. The default writes on the calling thread. */
+__attribute__((weak)) int rtl_sram_write_async(const uint8 *data, int size) {
+  (void)data; (void)size;
+  return 0;
 }
 
 static const uint8 *SimpleHdma_GetPtr(uint32 p) {

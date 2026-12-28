@@ -48,6 +48,8 @@ extern "C" {
 void snes_osd_toggle_fps(void);
 int  snes_osd_fps_visible(void);
 void snes_osd_set_fps_visible(int on);
+/* Persistent text shown after the FPS readout (NULL or "" clears it). */
+void snes_osd_set_extra(const char *text);
 
 /*
  * Call once per EMULATED frame — right after RtlRunFrame, not at present time.

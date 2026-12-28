@@ -24,8 +24,10 @@ if(VITA)
     set(SM_VITA_TITLEID  "SMRC00001")
     # Build tag (rNN): the VPK name, the LiveArea app version (01.NN) and the
     # first line of log.txt. Bump it for every build handed out.
-    set(SM_VITA_BUILD "r21")
-    string(REGEX REPLACE "^r0*" "" _sm_vita_n "${SM_VITA_BUILD}")
+    set(SM_VITA_BUILD "r23")
+    # Player-facing version, shown on the title screen with the build tag.
+    set(SM_VITA_RELEASE "0.5.0")
+    string(REGEX MATCH "[0-9]+" _sm_vita_n "${SM_VITA_BUILD}")
     if(_sm_vita_n STREQUAL "")
         set(_sm_vita_n 0)
     endif()
@@ -228,6 +230,7 @@ set(SM_HOST_SOURCES
     src/sm_video.c        # SM aspect/HUD policy + presentation clock
     src/sm_mods.c         # built-in presentation mod provider
     src/sm_vita.c         # Vita gestures/QoL hooks; off-Vita only the testable parts
+    src/sm_vita_menu.c    # Vita options menu (Select+L); empty off-Vita
 )
 if(VITA)
     # sm_mods.c is the ImGui launcher's Mods page; the Vita has no launcher
@@ -294,7 +297,8 @@ elseif(VITA)
         SNESRECOMP_SDL3=0
         SDL_MAIN_HANDLED
         SNESRECOMP_VITA_DATA_DIR="${SM_VITA_DATA_DIR}"
-        SM_VITA_BUILD="${SM_VITA_BUILD}")
+        SM_VITA_BUILD="${SM_VITA_BUILD}"
+        SM_VITA_RELEASE="${SM_VITA_RELEASE}")
 else()
     snesrecomp_target_sdl(SuperMetroidSNESRecomp)
 endif()

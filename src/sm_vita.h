@@ -61,6 +61,12 @@ bool SmVita_ApplyPendingGestures(void);
 #include <stdint.h>
 void SmVita_FrameHooks(uint8_t *ram);
 void SmVita_RequestInfiniteEnergyToggle(void);
+bool SmVita_InfiniteEnergy(void);
+/* Options-menu requests, applied at the next frame boundary; -1 leaves a
+ * setting as it is. */
+void SmVita_RequestVideo(int widescreen, int scale, int hud_anchored);
+void SmVita_CurrentVideo(int *widescreen, int *scale, int *hud_anchored);
+void SmVita_SetGesturesEnabled(bool on);
 
 /* Pure gesture state machine, exposed for the host-side unit test.
  * x is normalised 0..1 across the front panel, t in milliseconds.

@@ -44,6 +44,8 @@ void host_report_set_output_directory(const char *directory);
  * stderr for console builds). Cheap; called at boot stages, device
  * setup, savestate events, and as a low-rate heartbeat. */
 void host_report_breadcrumb(const char *fmt, ...);
+/* Like host_report_breadcrumb, but kept in the crash-report ring only. */
+void host_report_note(const char *fmt, ...);
 
 /* Record a fatal error message (Die() path). Also breadcrumbs it. The
  * post-mortem preserves a timestamped crash copy when a fatal message

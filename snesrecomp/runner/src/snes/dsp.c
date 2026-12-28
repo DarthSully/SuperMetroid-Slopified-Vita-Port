@@ -295,12 +295,14 @@ static void dsp_cycleChannel(Dsp* dsp, int ch) {
     dsp_decodeBrr(dsp, ch);
   }
   dsp->channel[ch].pitchCounter = newCounter;
+  /* The interpolated sample only matters when the envelope leaves a nonzero
+   * gain, so it is computed lazily (before key-on clears the decode buffer). */
   int16_t sample = 0;
-  if(dsp->channel[ch].useNoise) {
-    sample = dsp->noiseSample;
-  } else {
-    sample = dsp_getSample(dsp, ch, dsp->channel[ch].pitchCounter >> 12, (dsp->channel[ch].pitchCounter >> 4) & 0xff);
-  }
+  bool haveSample = false;
+#define DSP_TAKE_SAMPLE() do { if(!haveSample) { haveSample = true; \
+    sample = dsp->channel[ch].useNoise ? dsp->noiseSample : \
+      dsp_getSample(dsp, ch, dsp->channel[ch].pitchCounter >> 12, \
+                    (dsp->channel[ch].pitchCounter >> 4) & 0xff); } } while(0)
   // Key-on/off is LATCHED and polled every other sample, KOF taking
   // priority — hardware behavior (and what the snes9x oracle does).
   // The inherited port code (`MY_CHANGES`) instead applied KON/KOF
@@ -317,6 +319,7 @@ static void dsp_cycleChannel(Dsp* dsp, int ch) {
       dsp->channel[ch].adsrState = 4;
     } else if(dsp->channel[ch].keyOn) {
       dsp->channel[ch].keyOn = false;
+      DSP_TAKE_SAMPLE();
       // restart current sample
       dsp->channel[ch].previousFlags = 0;
       uint16_t samplePointer = dsp->dirPage + 4 * dsp->channel[ch].srcn;
@@ -370,6 +373,8 @@ static void dsp_cycleChannel(Dsp* dsp, int ch) {
   if(doingDirectGain) dsp->channel[ch].gain = dsp->channel[ch].gainValue;
   // set outputs
   dsp->ram[(ch << 4) | 8] = dsp->channel[ch].gain >> 4;
+  if(dsp->channel[ch].gain != 0) DSP_TAKE_SAMPLE();
+#undef DSP_TAKE_SAMPLE
   sample = (sample * dsp->channel[ch].gain) >> 11;
   dsp->ram[(ch << 4) | 9] = sample >> 7;
   dsp->channel[ch].sampleOut = sample;

@@ -83,6 +83,10 @@ static int watchdog_thread(SceSize args, void *argp) {
   return 0;
 }
 
+/* A frozen overlay (options menu, save-state browser, rewind) presents but
+ * runs no game frames: count its presents as signs of life. */
+void snesrecomp_host_alive(void) { g_sm_wd_frames++; }
+
 void SmVita_WatchdogStart(void) {
   FILE *off = fopen(SNESRECOMP_VITA_DATA_DIR "no_watchdog", "rb");
   if (off) {

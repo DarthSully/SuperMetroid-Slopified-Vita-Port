@@ -120,6 +120,7 @@ static void SmAfterConfig(void) {
   host_report_breadcrumb("custom renderer: %d aspect=%s fps=%u hud=%d",
                          SmCustomRendererEnabled(), SmAspectName(g_sm_video.aspect),
                          g_sm_video.fps, g_sm_video.hud_anchored);
+  host_report_breadcrumb("vita scaling: %s", SmVitaScaleName(g_sm_video.vita_scale));
 }
 
 static void SmOnRomLoaded(const uint8_t *rom, size_t size) {
@@ -162,6 +163,22 @@ static int SmKeepPacingDebt(void) {
 
 static void SmPrepareFrame(int drawable_w, int drawable_h, int *frame_w, int *frame_h) {
   g_sm_viewport = SmCalculateViewport(&g_sm_video, drawable_w, drawable_h);
+#ifdef __vita__
+  /* Square-pixel integer modes: a 16:9 field of 224*16/9 pixels, or one
+   * twice-scaled to the panel's full width. */
+  if (g_sm_viewport.enhanced && (g_sm_video.vita_scale == SM_VSCALE_INTEGER ||
+                                 g_sm_video.vita_scale == SM_VSCALE_INTEGER_WIDE)) {
+    int w = g_sm_video.vita_scale == SM_VSCALE_INTEGER_WIDE
+                ? drawable_w / 2
+                : 2 * (int)(SM_HEIGHT * g_sm_viewport.aspect / 2.0 + 0.5);
+    w &= ~1;
+    if (w > SM_MAX_WIDTH) w = SM_MAX_WIDTH;
+    if (w > SM_STOCK_WIDTH) {
+      g_sm_viewport.width = w;
+      g_sm_viewport.extra = (w - SM_STOCK_WIDTH) / 2;
+    }
+  }
+#endif
   *frame_w = g_sm_viewport.width;
   *frame_h = SM_HEIGHT;
 }
@@ -184,6 +201,25 @@ static void SmEndSimFrame(const uint8_t *field, unsigned number) {
   if (capture_frame && capture_path && number == strtoul(capture_frame, NULL, 10))
     SmRendererSaveCapture(capture_path);
 }
+
+#ifdef __vita__
+/* Integer modes: the largest whole multiple that fits, centred. */
+static void SmComputeViewport(int fw, int fh, int dw, int dh, SnesDisplayViewport *v) {
+  int m = g_sm_video.vita_scale;
+  if ((m != SM_VSCALE_INTEGER && m != SM_VSCALE_INTEGER_WIDE) || fw <= 0 || fh <= 0)
+    return;
+  int k = dw / fw < dh / fh ? dw / fw : dh / fh;
+  if (k < 1) return;
+  v->width = fw * k;
+  v->height = fh * k;
+  v->x = (dw - v->width) / 2;
+  v->y = (dh - v->height) / 2;
+}
+/* Sharp bilinear: the host scales 2x nearest, then linear to the panel. */
+int snesrecomp_vita_prescale(void) {
+  return g_sm_video.vita_scale == SM_VSCALE_SHARP ? 2 : 0;
+}
+#endif
 
 static int SmDrawFrame(uint8_t *dst, size_t pitch, const uint8_t *field,
                        int frame_w, int frame_h, double alpha) {
@@ -344,6 +380,7 @@ static const SnesDesktopHostGame kSuperMetroidHost = {
 #ifdef __vita__
   /* Read [Rewind] from config.ini; the Vita config ships it off. */
   .rewind_settings = 1,
+  .compute_viewport = &SmComputeViewport,
 #endif
 };
 

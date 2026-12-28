@@ -21,7 +21,19 @@ typedef struct SmVideoSettings {
   unsigned fps; /* 0 = display refresh (Auto). */
   bool fps_enabled;
   bool hud_anchored; /* Anchor energy left and minimap right. */
+  int vita_scale;    /* SmVitaScale: how the Vita fills its 960x544 panel. */
 } SmVideoSettings;
+
+/* Vita presentation. Integer modes draw square pixels at 2x; IntegerWide
+ * widens the 16:9 field to fill the panel's width. */
+typedef enum SmVitaScale {
+  SM_VSCALE_FILL,
+  SM_VSCALE_INTEGER,
+  SM_VSCALE_INTEGER_WIDE,
+  SM_VSCALE_SHARP,
+  SM_VSCALE_COUNT
+} SmVitaScale;
+const char *SmVitaScaleName(int scale);
 
 extern SmVideoSettings g_sm_video;
 

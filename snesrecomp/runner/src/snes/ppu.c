@@ -20,6 +20,34 @@ extern unsigned char g_snesrecomp_last_hdmaen;
 #include "snes_regs.h"
 #include "ws_shadow.h"
 
+/* Output tone curve after INIDISP brightness, for hosts that adapt colour to
+ * their panel. The key cached in lastBrightnessMult carries a curve
+ * generation (0..14, so it never equals the 0xff "stale" sentinel). */
+uint8_t g_ppu_output_curve[256];
+volatile int g_ppu_curve_on;
+static volatile unsigned s_ppu_curve_gen;
+
+void ppu_set_output_curve(const uint8_t *curve) {
+  if (curve) memcpy(g_ppu_output_curve, curve, sizeof(g_ppu_output_curve));
+  g_ppu_curve_on = curve != NULL;
+  s_ppu_curve_gen = (s_ppu_curve_gen + 1) % 15;
+}
+
+static void ppu_updateBrightness(Ppu *ppu) {
+  uint8_t key = (uint8_t)(PPU_brightness(ppu) | (s_ppu_curve_gen << 4));
+  if (key == ppu->lastBrightnessMult) return;
+  unsigned b = key & 15;
+  const bool curve = g_ppu_curve_on;
+  ppu->lastBrightnessMult = key;
+  for (int i = 0; i < 32; i++) {
+    unsigned v = ((i << 3) | (i >> 2)) * b / 15;
+    ppu->brightnessMultHalf[i * 2] = ppu->brightnessMultHalf[i * 2 + 1] = ppu->brightnessMult[i] =
+        curve ? g_ppu_output_curve[v] : (uint8_t)v;
+  }
+  // Store 31 extra entries to remove the need for clamping to 31.
+  memset(&ppu->brightnessMult[32], ppu->brightnessMult[31], 31);
+}
+
 
 extern Snes *g_snes;
 extern unsigned char g_snesrecomp_last_hdmaen;
@@ -830,15 +858,7 @@ static void ppu_runLineBody(Ppu* ppu, int line) {
     ppu->evenFrame = !ppu->evenFrame;
   } else {
     // Cache the brightness computation
-    if (PPU_brightness(ppu) != ppu->lastBrightnessMult) {
-      uint8_t ppu_brightness = PPU_brightness(ppu);
-      ppu->lastBrightnessMult = ppu_brightness;
-      for (int i = 0; i < 32; i++)
-        ppu->brightnessMultHalf[i * 2] = ppu->brightnessMultHalf[i * 2 + 1] = ppu->brightnessMult[i] =
-        ((i << 3) | (i >> 2)) * ppu_brightness / 15;
-      // Store 31 extra entries to remove the need for clamping to 31.
-      memset(&ppu->brightnessMult[32], ppu->brightnessMult[31], 31);
-    }
+    ppu_updateBrightness(ppu);
 
     // A host that redraws this line itself (Super Metroid's widescreen
     // renderer) skips the stock sprite evaluation and line draw.
@@ -878,14 +898,7 @@ bool ppu_canDrawDetached(const Ppu *ppu) {
 }
 void ppu_drawLineDetached(Ppu *ppu, int line) {
   if (line < 1 || line > 239) return;
-  if (PPU_brightness(ppu) != ppu->lastBrightnessMult) {
-    uint8_t ppu_brightness = PPU_brightness(ppu);
-    ppu->lastBrightnessMult = ppu_brightness;
-    for (int i = 0; i < 32; i++)
-      ppu->brightnessMultHalf[i * 2] = ppu->brightnessMultHalf[i * 2 + 1] = ppu->brightnessMult[i] =
-      ((i << 3) | (i >> 2)) * ppu_brightness / 15;
-    memset(&ppu->brightnessMult[32], ppu->brightnessMult[31], 31);
-  }
+  ppu_updateBrightness(ppu);
   ClearBackdrop(ppu, &ppu->objBuffer);
   ppu->lineHasSprites = !PPU_forcedBlank(ppu) && ppu_evaluateSprites(ppu, line - 1);
   if (ppu->renderFlags & kPpuRenderFlags_NewRenderer)

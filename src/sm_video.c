@@ -19,6 +19,13 @@ void SmVideoDefaults(SmVideoSettings *s) {
   *s = (SmVideoSettings){.aspect = SM_ASPECT_FIT, .hud_anchored = true};
 }
 
+static const char *const vita_scale_names[SM_VSCALE_COUNT] = {
+  "Fill", "Integer", "IntegerWide", "Sharp"
+};
+const char *SmVitaScaleName(int scale) {
+  return scale >= 0 && scale < SM_VSCALE_COUNT ? vita_scale_names[scale] : "Fill";
+}
+
 const char *SmAspectName(SmAspect aspect) {
   return aspect >= 0 && aspect < SM_ASPECT_COUNT ? aspect_names[aspect] : "4:3";
 }
@@ -88,6 +95,12 @@ bool SmVideoLoad(SmVideoSettings *s, const char *path) {
     } else if (!strcmp(key, "HudAnchored")) {
       if (!strcmp(value, "0") || !strcmp(value, "1")) s->hud_anchored = value[0] == '1';
       else valid = false;
+    } else if (!strcmp(key, "VitaScaling")) {
+      int found = -1;
+      for (int i = 0; i < SM_VSCALE_COUNT; ++i)
+        if (!strcmp(value, vita_scale_names[i])) found = i;
+      if (found >= 0) s->vita_scale = found;
+      else valid = false;
     } else if (!strcmp(key, "Aspect")) {
       if (!SmParseAspect(value, &s->aspect)) valid = false;
     } else if (!strcmp(key, "PresentationFPS")) {
@@ -107,8 +120,9 @@ bool SmVideoSave(const SmVideoSettings *s, const char *path) {
   if (snprintf(temporary, sizeof(temporary), "%s.tmp", path) >= (int)sizeof(temporary)) return false;
   FILE *f = fopen(temporary, "w");
   if (!f) return false;
-  bool ok = fprintf(f, "[SuperMetroidVideo]\nEnhancedRenderer=%d\nAspect=%s\nPresentationEnabled=%d\nPresentationFPS=%u\nHudAnchored=%d\n",
-                    s->enhanced, SmAspectName(s->aspect), s->fps_enabled, s->fps, s->hud_anchored) > 0;
+  bool ok = fprintf(f, "[SuperMetroidVideo]\nEnhancedRenderer=%d\nAspect=%s\nPresentationEnabled=%d\nPresentationFPS=%u\nHudAnchored=%d\nVitaScaling=%s\n",
+                    s->enhanced, SmAspectName(s->aspect), s->fps_enabled, s->fps, s->hud_anchored,
+                    SmVitaScaleName(s->vita_scale)) > 0;
   if (fclose(f)) ok = false;
   if (ok) {
 #ifdef _WIN32

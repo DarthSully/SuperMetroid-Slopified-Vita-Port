@@ -173,9 +173,12 @@ static bool apu_runToGuestCycleBody(Apu* apu, uint64_t guest_cycle,
     }
     if (apu->portClock >= target && !due_event)
       return true;
-    if (max_cycles-- == 0)
+    if (max_cycles == 0)
       return false;
-    apu_cycle(apu);
+    uint64_t want = apu->portClock < target ? target - apu->portClock : 1;
+    uint32_t n = want < max_cycles ? (uint32_t)want : max_cycles;
+    max_cycles -= n;
+    apu_runCycles(apu, n);
   }
 }
 
@@ -250,6 +253,77 @@ extern uint64_t g_spc_pc_histogram[1];
 #endif
 extern int g_spc_pc_max_seen;
 
+/* Advance DSP and timers by k cycles with no opcode in between: the same
+ * state that k trailing iterations of apu_cycle would produce. */
+static inline void apu_dspStep(Apu* apu) {
+  static unsigned s_dsp_sample;
+  if (g_perf_on && (++s_dsp_sample & 63) == 0) {
+    double t0 = perf_now();
+    dsp_cycle(apu->dsp);
+    g_perf_dsp_s += (perf_now() - t0) * 64;
+  } else {
+    dsp_cycle(apu->dsp);
+  }
+}
+
+static void apu_advance(Apu* apu, uint32_t k) {
+  uint32_t off = (32u - (apu->cycles & 0x1f)) & 0x1f;
+  for (; off < k; off += 32)
+    apu_dspStep(apu);
+
+  extern uint64_t g_apu_timer0_total_ticks;
+  for (int i = 0; i < 3; i++) {
+    Timer *t = &apu->timer[i];
+    uint32_t c = t->cycles, r = i == 2 ? 16 : 128;
+    if (k <= c) {
+      t->cycles = (uint8_t)(c - k);
+      continue;
+    }
+    uint32_t ticks = 1 + (k - 1 - c) / r;
+    uint32_t last = c + (ticks - 1) * r;
+    t->cycles = (uint8_t)(r - 1 - (k - 1 - last));
+    if (!t->enabled)
+      continue;
+    while (ticks--) {
+      t->divider++;
+      if (t->divider == t->target) {
+        t->divider = 0;
+        t->counter = (t->counter + 1) & 0xf;
+        if (i == 0) g_apu_timer0_total_ticks++;
+      }
+    }
+  }
+  apu->cycles += k;
+  apu->portClock += k;
+}
+
+/* Exactly equivalent to calling apu_cycle n times. Port writes are applied
+ * at their due cycle; opcodes are the only readers of ports and timers. */
+void apu_runCycles(Apu* apu, uint32_t n) {
+  while (n) {
+    apu_drainPortQueue(apu);
+    if (apu->cpuCyclesLeft == 0) {
+#if SNESRECOMP_SPC_DIAGNOSTICS
+      g_spc_pc_histogram[apu->spc->pc]++;
+      if (apu->spc->pc > g_spc_pc_max_seen) g_spc_pc_max_seen = apu->spc->pc;
+#endif
+      apu->cpuCyclesLeft = spc_runOpcode(apu->spc);
+    }
+    uint32_t k = apu->cpuCyclesLeft;
+    if (k > n) k = n;
+    if (apu->portQHead != apu->portQTail) {
+      uint64_t due = apu->portQueue[apu->portQHead & (APU_PORT_QUEUE_LEN - 1)]
+                         .target_cycle;
+      if (due > apu->portClock && due - apu->portClock < k)
+        k = (uint32_t)(due - apu->portClock);
+    }
+    if (k == 0) k = 1;  /* cpuCyclesLeft==0 after an opcode: wraps like apu_cycle */
+    apu->cpuCyclesLeft -= (uint8_t)k;
+    apu_advance(apu, k);
+    n -= k;
+  }
+}
+
 void apu_cycle(Apu* apu) {
   apu_drainPortQueue(apu);
   if(apu->cpuCyclesLeft == 0) {
@@ -264,8 +338,15 @@ void apu_cycle(Apu* apu) {
   apu->cpuCyclesLeft--;
 
   if((apu->cycles & 0x1f) == 0) {
-    // every 32 cycles
-    dsp_cycle(apu->dsp);
+    // every 32 cycles; when profiling, time one DSP step in 64
+    static unsigned s_dsp_sample;
+    if (g_perf_on && (++s_dsp_sample & 63) == 0) {
+      double t0 = perf_now();
+      dsp_cycle(apu->dsp);
+      g_perf_dsp_s += (perf_now() - t0) * 64;
+    } else {
+      dsp_cycle(apu->dsp);
+    }
   }
 
   // handle timers

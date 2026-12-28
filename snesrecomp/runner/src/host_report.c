@@ -194,6 +194,20 @@ static void breadcrumb_v(const char *fmt, va_list ap) {
     fflush(stderr);
 }
 
+void host_report_note(const char *fmt, ...) {
+    char msg[HOST_BC_MSG];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(msg, sizeof(msg), fmt, ap);
+    va_end(ap);
+    hr_lock();
+    HostBreadcrumb *bc = &g_bc_ring[g_bc_write_idx % HOST_BC_CAP];
+    bc->t_ms = mono_ms();
+    snprintf(bc->msg, sizeof(bc->msg), "%s", msg);
+    g_bc_write_idx++;
+    hr_unlock();
+}
+
 void host_report_breadcrumb(const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);

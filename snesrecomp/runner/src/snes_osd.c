@@ -154,6 +154,8 @@ static Uint64   s_fps_last_tick;
  * would re-rasterize the image every frame for a number that moves rarely. */
 static char     s_status[OSD_MAX_CHARS];
 static int      s_status_active;
+/* A port's own text after the FPS readout (a performance line, say). */
+static char     s_extra[OSD_MAX_CHARS];
 
 static int      s_img_dirty = 1;
 static int      s_needs_clear;
@@ -192,7 +194,12 @@ float snes_osd_fps(void);
  * the text actually changed, so a steady 60 fps rasterizes once. */
 static void status_refresh(void) {
     char next[OSD_MAX_CHARS];
-    if (!s_fps_visible && !s_turbo) {
+    if (s_extra[0]) {
+        if (s_fps_visible)
+            snprintf(next, sizeof(next), "%d %s", (int)(snes_osd_fps() + 0.5f), s_extra);
+        else
+            snprintf(next, sizeof(next), "%s", s_extra);
+    } else if (!s_fps_visible && !s_turbo) {
         next[0] = '\0';
     } else if (s_fps_visible && s_turbo) {
         snprintf(next, sizeof(next), "%d FPS  TURBO", (int)(snes_osd_fps() + 0.5f));
@@ -213,6 +220,11 @@ static void status_refresh(void) {
 /* ---- FPS ---------------------------------------------------------------- */
 
 void snes_osd_toggle_fps(void) { snes_osd_set_fps_visible(!s_fps_visible); }
+
+void snes_osd_set_extra(const char *text) {
+    snprintf(s_extra, sizeof(s_extra), "%s", text ? text : "");
+    status_refresh();
+}
 
 int snes_osd_fps_visible(void) { return s_fps_visible; }
 

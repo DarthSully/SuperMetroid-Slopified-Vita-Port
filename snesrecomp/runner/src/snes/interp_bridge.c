@@ -73,6 +73,8 @@ double apu_prof_ms = 0.0;
 uint64_t bridgeq_prof_calls = 0;
 double bridgeq_prof_ms = 0.0;
 #endif
+extern int g_perf_on;
+static inline void interp_pcr_add(uint32_t pc24);
 static void bridge_apu_flush(CpuState *cpu) {
     /* SNESRECOMP_INTERP_NOAPU=1: skip the bridge's APU catch-up entirely.
      * Bisection aid for hosts that drive the SPC themselves -- if a run that
@@ -2521,6 +2523,7 @@ static int _interp_run_core(CpuState *cpu, uint32_t entry_pc24,
                                ? (unsigned)_cyc - s_interp_bus_cycles : 0;
             uint64_t _master = s_interp_bus_master + (uint64_t)_internal * 6u;
             g_interp_bridge_steps++;
+            if (g_perf_on) interp_pcr_add(pc_before);
             cpu->cycles        += (uint64_t)_cyc;
             cpu->master_cycles += _master;
             /* DRAM refresh tax — shared watermark with the AOT tier's
@@ -3011,6 +3014,94 @@ static char s_interp_scope_names[INTERP_SCOPE_NAMES][20];
 static uint32_t s_interp_scope_pc[INTERP_SCOPE_NAMES];
 static uint8_t s_interp_scope_used[INTERP_SCOPE_NAMES];
 
+/* Hot interpreted entry points, for choosing what to compile next: self
+ * steps (nested bridge runs excluded) per entry PC, while perf timing is on.
+ * interp_hot_report() logs the heaviest and starts a new window. */
+#define INTERP_HOT_SLOTS 1024u
+static uint32_t s_hot_pc[INTERP_HOT_SLOTS];
+static uint64_t s_hot_steps[INTERP_HOT_SLOTS];
+static uint32_t s_hot_calls[INTERP_HOT_SLOTS];
+static uint64_t s_hot_nested;
+
+static void interp_hot_add(uint32_t pc24, uint64_t steps) {
+    uint32_t h = ((pc24 & 0xFFFFFFu) * 2654435761u) & (INTERP_HOT_SLOTS - 1u);
+    for (uint32_t probe = 0; probe < 32; probe++) {
+        uint32_t i = (h + probe) & (INTERP_HOT_SLOTS - 1u);
+        if (s_hot_steps[i] && s_hot_pc[i] != pc24) continue;
+        s_hot_pc[i] = pc24;
+        s_hot_steps[i] += steps;
+        s_hot_calls[i]++;
+        return;
+    }
+}
+
+/* Interpreted steps by 16-byte PC region (all runs), for finding which
+ * routines' own code runs interpreted inside a long run such as the main
+ * loop's. Counted only while perf timing is on. */
+#define INTERP_PCR_SLOTS 4096u
+static uint32_t s_pcr_key[INTERP_PCR_SLOTS];
+static uint32_t s_pcr_cnt[INTERP_PCR_SLOTS];
+
+static inline void interp_pcr_add(uint32_t pc24) {
+    const uint32_t key = (pc24 & 0xFFFFF0u) | 1u;   /* never 0: 0 marks empty */
+    uint32_t i = (key * 2654435761u) >> 20;
+    for (uint32_t probe = 0; probe < 16; probe++, i = (i + 1) & (INTERP_PCR_SLOTS - 1u)) {
+        if (s_pcr_key[i] == key) { s_pcr_cnt[i]++; return; }
+        if (!s_pcr_key[i]) { s_pcr_key[i] = key; s_pcr_cnt[i] = 1; return; }
+    }
+}
+
+static void interp_pcr_report(void (*log)(const char *fmt, ...), unsigned frames) {
+    enum { kTop = 16 };
+    int top[kTop];
+    int n = 0;
+    for (uint32_t i = 0; i < INTERP_PCR_SLOTS; i++) {
+        if (!s_pcr_cnt[i]) continue;
+        int at = n < kTop ? n++ : kTop;
+        if (at == kTop && s_pcr_cnt[i] <= s_pcr_cnt[top[kTop - 1]]) continue;
+        if (at == kTop) at = kTop - 1;
+        while (at > 0 && s_pcr_cnt[top[at - 1]] < s_pcr_cnt[i]) { top[at] = top[at - 1]; at--; }
+        top[at] = (int)i;
+    }
+    if (n && frames) {
+        char line[640];
+        int len = snprintf(line, sizeof(line), "[interp-pc] steps/f by 16-byte region:");
+        for (int k = 0; k < n && len < (int)sizeof(line) - 24; k++)
+            len += snprintf(line + len, sizeof(line) - (size_t)len, " $%06X=%.0f",
+                            (unsigned)(s_pcr_key[top[k]] & 0xFFFFF0u),
+                            (double)s_pcr_cnt[top[k]] / frames);
+        log("%s\n", line);
+    }
+    memset(s_pcr_key, 0, sizeof(s_pcr_key));
+    memset(s_pcr_cnt, 0, sizeof(s_pcr_cnt));
+}
+
+void interp_hot_report(void (*log)(const char *fmt, ...), unsigned frames) {
+    enum { kTop = 10 };
+    int top[kTop];
+    int n = 0;
+    for (uint32_t i = 0; i < INTERP_HOT_SLOTS; i++) {
+        if (!s_hot_steps[i]) continue;
+        int at = n < kTop ? n++ : kTop;
+        if (at == kTop && s_hot_steps[i] <= s_hot_steps[top[kTop - 1]]) continue;
+        if (at == kTop) at = kTop - 1;
+        while (at > 0 && s_hot_steps[top[at - 1]] < s_hot_steps[i]) { top[at] = top[at - 1]; at--; }
+        top[at] = (int)i;
+    }
+    if (n && frames) {
+        char line[512];
+        int len = snprintf(line, sizeof(line), "[interp-hot] steps/f by entry:");
+        for (int k = 0; k < n && len < (int)sizeof(line) - 40; k++)
+            len += snprintf(line + len, sizeof(line) - (size_t)len, " $%06X=%.0f(x%.1f)",
+                            (unsigned)s_hot_pc[top[k]], (double)s_hot_steps[top[k]] / frames,
+                            (double)s_hot_calls[top[k]] / frames);
+        log("%s\n", line);
+    }
+    memset(s_hot_steps, 0, sizeof(s_hot_steps));
+    memset(s_hot_calls, 0, sizeof(s_hot_calls));
+    interp_pcr_report(log, frames);
+}
+
 static const char *interp_scope_name(uint32_t pc24) {
     pc24 &= 0xFFFFFFu;
     uint32_t h = (pc24 * 2654435761u) & (INTERP_SCOPE_NAMES - 1u);
@@ -3071,11 +3162,20 @@ static int interp_bridge_run_ex2(CpuState *cpu, uint32_t entry_pc24,
     const char *_scope_name = interp_scope_name(entry_pc24);
     g_last_recomp_func = _scope_name;
     RecompStackPushInterpreter(_scope_name);
+    const uint64_t _hot_start = g_interp_bridge_steps;
+    const uint64_t _hot_saved_nested = s_hot_nested;
+    s_hot_nested = 0;
     int _r = _interp_run_core(cpu, entry_pc24, s_exit, out_landing,
                               out_return_pc, yield_pc,
                               yield_flag_addr, yield_flag_value,
                               reset_cap_on_bounce, stop_pcs, n_stop,
                               stop_on_rti);
+    {
+        const uint64_t _total = g_interp_bridge_steps - _hot_start;
+        if (g_perf_on && _total > s_hot_nested)
+            interp_hot_add(entry_pc24 & 0xFFFFFFu, _total - s_hot_nested);
+        s_hot_nested = _hot_saved_nested + _total;
+    }
     g_interp_wlog_pc24 = 0;  /* control returns to compiled code */
     RecompStackPop();
     g_last_recomp_func = _saved_func;

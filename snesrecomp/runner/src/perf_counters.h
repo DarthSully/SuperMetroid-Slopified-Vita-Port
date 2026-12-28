@@ -14,6 +14,13 @@ extern double g_perf_cwait_s, g_perf_ccopy_s;
 extern double g_perf_apu_bg_s, g_perf_dma_s;
 /* Time threads other than the APU thread spent waiting for the APU lock. */
 extern double g_perf_apulock_s;
+/* Diagnostics for frame pacing and audio (printed as the [perf+] line):
+ * sampled DSP time, audio output underflows, sleep overshoot, presents that
+ * blocked, and a histogram of the time between simulated frames. */
+extern double g_perf_dsp_s, g_perf_oversleep_s;
+extern unsigned g_perf_audio_underflows, g_perf_oversleep_n, g_perf_present_blocked_n;
+extern unsigned g_perf_frame_hist[4];
+extern double g_perf_frame_max_ms;
 static inline double perf_now(void) {
   struct timespec t;
   clock_gettime(CLOCK_MONOTONIC, &t);
