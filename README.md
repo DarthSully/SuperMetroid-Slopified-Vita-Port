@@ -5,21 +5,69 @@ A **PS Vita port** of [mstan's SuperMetroidRecomp](https://github.com/mstan/Supe
 
 ## Quick Start
 
-- **Download:** [downloads/SuperMetroid-Vita-r23.vpk](downloads/SuperMetroid-Vita-r23.vpk) — **v0.5.0** (install with VitaShell).
-- **What's new in v0.5.0:** an in-game options menu (**Select + L**) with quick save/load, rewind,
-  four scaling modes, scanlines, CRT colour, brightness and a performance overlay; cheaper sound
-  emulation and fewer hitches and crackles; no more message-box copies in 16:9. See
-  [CHANGELOG.md](CHANGELOG.md) for every change, the full options table and known issues.
-- **ROM:** You need your own legally-dumped `Super Metroid (Japan, USA) (En,Ja).sfc`, placed in `ux0:data/SuperMetroidRecomp/` on your Vita.
-- **Install and build:** see [SETUP.md](SETUP.md) (playing, controls, options and building in Linux or WSL).
-- Vita controls: **Select + L** options menu, **Select + R** save-state browser, Start skips the new-game
-  intro. Touch screen double taps: top edge cycles scaling, left half toggles 16:9, right half toggles
-  infinite energy. Saves are written right after the game saves.
+- **Download v0.5.0:** [downloads/SuperMetroid-Vita-r23.vpk](downloads/SuperMetroid-Vita-r23.vpk)
+  (also on the [Releases page](https://github.com/DarthSully/SuperMetroid-Slopified-Vita-Port/releases)).
+  Install it with VitaShell.
+- **ROM:** you need your own legally dumped `Super Metroid (Japan, USA) (En,Ja).sfc`, placed in
+  `ux0:data/SuperMetroidRecomp/` on your Vita. No ROM is included.
+- **Setup, controls and building:** [SETUP.md](SETUP.md). **All changes and known issues:**
+  [CHANGELOG.md](CHANGELOG.md).
 - Non-commercial use only (PolyForm Noncommercial 1.0.0, see [LICENSE](LICENSE)).
+
+## What's new in v0.5.0
+
+- **In-game options menu (Select + L)**: quick save/load, rewind, widescreen, scaling, scanlines,
+  CRT colour, brightness, HUD layout, FPS counter, performance overlay and log, pacing, infinite
+  energy and touch shortcuts. Settings are saved and restored on the next launch.
+- **Four scaling modes:** Fill, Integer (sharp 2x), Int wide (2x, full-width 16:9) and Sharp
+  (2x, smoothed to fill the screen).
+- **Smoother play:** cheaper sound emulation, logging and save writes moved off the game
+  thread, vsync pacing, and native code for the shared enemy collision routines. Far fewer
+  hitches and audio crackles.
+- **Fixes:** no more copies of message boxes in the 16:9 side areas; menus no longer trip the
+  hang watchdog.
+
+## Vita controls
+
+| Control | Action |
+|---|---|
+| Buttons | SNES layout |
+| Select + L | Options menu (D-pad to move and change, Circle to change, Cross or Start to close) |
+| Select + R | Save-state browser |
+| Start (new game) | Skips the intro |
+| Double-tap the top edge of the touch screen | Cycle scaling |
+| Double-tap the left half | 16:9 on/off |
+| Double-tap the right half | Infinite energy on/off |
+
+For a CRT look: Scaling **Integer** (or Int wide), Scanlines **Strong**, Colour **CRT**,
+Brightness **110–120%**. Scanlines only work in the Integer modes. Every option is explained in
+[CHANGELOG.md](CHANGELOG.md).
+
+Saves, settings and `log.txt` live in `ux0:data/SuperMetroidRecomp/`. Saves are written right
+after the game saves, so closing with the PS button is safe.
+
+## Vita status
+
+- Runs at 60 fps on the Vita (444 MHz) in 4:3 and 16:9. In Fill mode about 1 frame in 100
+  misses a vsync across Brinstar and the Kraid fight.
+- Known issues: door transitions still stall for one or two frames; Int wide drops frames in
+  heavy rooms; a full playthrough has not been verified on the Vita. Details in
+  [CHANGELOG.md](CHANGELOG.md#known-issues).
+- Reporting performance: turn on **Perf log** in the options menu, play, and send `log.txt`.
+
+| Version | Build | Highlights |
+|---|---|---|
+| **v0.5.0** | r23 | Options menu, scaling modes, scanlines and CRT colour, rewind, quick save, faster sound, fewer hitches |
+| r21 | r21 | Much faster door transitions, native GXM renderer, 16:9 unpause fix |
+| r18 | r18 | First public release |
 
 ---
 
-# SuperMetroidSNESRecomp
+# Upstream project: SuperMetroidSNESRecomp
+
+*Everything below is the README of the desktop project this port is based on,
+[mstan/SuperMetroidRecomp](https://github.com/mstan/SuperMetroidRecomp). It describes the
+desktop builds; for the Vita, see the sections above and [SETUP.md](SETUP.md).*
 
 ## Windows frame composition
 
@@ -92,7 +140,8 @@ Screenshots supplied by the project owner from the custom-renderer build.
 ## Releases
 
 Download the precompiled ZIP for Windows x64, Linux x64, macOS arm64 or macOS
-x64 from this repository's Releases page. Extract the entire folder and start
+x64 from the [upstream Releases page](https://github.com/mstan/SuperMetroidRecomp/releases)
+(this repository's Releases page holds the Vita VPKs). Extract the entire folder and start
 the executable (on Linux, start `Launch.sh`). Select your own unmodified Super
 Metroid (Japan, USA) ROM and play. No compiler, Python, Rust, CMake, source or
 toolchain download is needed. No ROM or saved progress is included.
