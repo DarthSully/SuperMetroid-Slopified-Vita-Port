@@ -24,9 +24,9 @@ if(VITA)
     set(SM_VITA_TITLEID  "SMRC00001")
     # Build tag (rNN): the VPK name, the LiveArea app version (01.NN) and the
     # first line of log.txt. Bump it for every build handed out.
-    set(SM_VITA_BUILD "r23")
+    set(SM_VITA_BUILD "r24")
     # Player-facing version, shown on the title screen with the build tag.
-    set(SM_VITA_RELEASE "0.5.0")
+    set(SM_VITA_RELEASE "0.5.1")
     string(REGEX MATCH "[0-9]+" _sm_vita_n "${SM_VITA_BUILD}")
     if(_sm_vita_n STREQUAL "")
         set(_sm_vita_n 0)
