@@ -2,7 +2,7 @@
 
 ## Playing (no build needed)
 
-1. Download [downloads/SuperMetroid-Vita-r21.vpk](downloads/SuperMetroid-Vita-r21.vpk) and
+1. Download [downloads/SuperMetroid-Vita-r23.vpk](downloads/SuperMetroid-Vita-r23.vpk) (v0.5.0) and
    install it with **VitaShell** (highlight the file → Cross → Yes).
 2. Put **your own** legally dumped ROM in `ux0:data/SuperMetroidRecomp/`.
    The supported dump is `Super Metroid (Japan, USA) (En,Ja).sfc`; a single `.sfc` or `.smc`
@@ -15,14 +15,32 @@
 |---|---|
 | Buttons | SNES layout |
 | Start (new game) | Skips the intro |
-| Double-tap left half of the touch screen | 16:9 on/off |
-| Double-tap right half of the touch screen | Infinite energy on/off |
+| Select + L | Options menu |
+| Select + R | Save-state browser |
+| Double-tap the top edge of the touch screen | Cycle scaling (Fill, Integer, Int wide, Sharp) |
+| Double-tap the left half of the touch screen | 16:9 on/off |
+| Double-tap the right half of the touch screen | Infinite energy on/off |
+
+**Options menu (Select + L)**
+
+The menu pauses the game. D-pad Up/Down picks a row, Left/Right or Circle changes it,
+Cross or Start closes it. From it you can:
+
+- quick save and quick load (the quick slot also appears as QUICK in the Select + R browser);
+- open Rewind (turn on **Rewind rec** first; it keeps the last 15 seconds);
+- switch 16:9, the scaling mode, scanlines, CRT colour, brightness and the HUD layout;
+- show the FPS counter or the performance overlay, and turn the Perf log on;
+- choose Vsync or Timer pacing, toggle infinite energy, and turn the touch shortcuts off.
+
+Scanlines only work in the **Integer** and **Int wide** scaling modes. CRT colour works in
+every mode. Each option is explained in [CHANGELOG.md](CHANGELOG.md#v050-r23--2026-12-28).
 
 Saves, settings and the log (`log.txt`) live in `ux0:data/SuperMetroidRecomp/`. Saves are
-written shortly after every in-game save, so closing with the PS button is safe.
+written shortly after every in-game save, so closing with the PS button is safe. Menu
+settings are kept in `vita-options.ini` and `sm-video.ini` in the same folder.
 
-An empty file named `profile` in that folder adds a timing line every 300 frames to the
-log — useful when reporting performance.
+For performance reports, turn on **Perf log** in the menu (an empty file named `profile`
+in that folder does the same) and send `log.txt`.
 
 ## Building from source
 
@@ -73,7 +91,7 @@ cmake -G Ninja -S . -B build-vita \
 cmake --build build-vita -j"$(nproc)"
 ```
 
-The result is `build-vita/SuperMetroid-Vita-r21.vpk`. Install it as above.
+The result is `build-vita/SuperMetroid-Vita-r23.vpk` (the tag comes from `SM_VITA_BUILD` in `CMakeLists.txt`). Install it as above.
 
 ## Troubleshooting
 

@@ -5,13 +5,16 @@ A **PS Vita port** of [mstan's SuperMetroidRecomp](https://github.com/mstan/Supe
 
 ## Quick Start
 
-- **Download:** [downloads/SuperMetroid-Vita-r21.vpk](downloads/SuperMetroid-Vita-r21.vpk) (install with VitaShell).
-- **What's new:** much faster door transitions, full speed with current VitaSDK, no junk beside the
-  pause map in 16:9. See [CHANGELOG.md](CHANGELOG.md) for all changes and known issues.
+- **Download:** [downloads/SuperMetroid-Vita-r23.vpk](downloads/SuperMetroid-Vita-r23.vpk) — **v0.5.0** (install with VitaShell).
+- **What's new in v0.5.0:** an in-game options menu (**Select + L**) with quick save/load, rewind,
+  four scaling modes, scanlines, CRT colour, brightness and a performance overlay; cheaper sound
+  emulation and fewer hitches and crackles; no more message-box copies in 16:9. See
+  [CHANGELOG.md](CHANGELOG.md) for every change, the full options table and known issues.
 - **ROM:** You need your own legally-dumped `Super Metroid (Japan, USA) (En,Ja).sfc`, placed in `ux0:data/SuperMetroidRecomp/` on your Vita.
-- **Install and build:** see [SETUP.md](SETUP.md) (playing, controls, and building in Linux or WSL).
-- Vita controls/extras: Start skips the new-game intro; double-tap the left half of the touch screen toggles 16:9;
-  double-tap the right half toggles infinite energy. Saves are written right after the game saves.
+- **Install and build:** see [SETUP.md](SETUP.md) (playing, controls, options and building in Linux or WSL).
+- Vita controls: **Select + L** options menu, **Select + R** save-state browser, Start skips the new-game
+  intro. Touch screen double taps: top edge cycles scaling, left half toggles 16:9, right half toggles
+  infinite energy. Saves are written right after the game saves.
 - Non-commercial use only (PolyForm Noncommercial 1.0.0, see [LICENSE](LICENSE)).
 
 ---

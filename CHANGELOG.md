@@ -4,6 +4,90 @@ PS Vita port of [mstan's SuperMetroidRecomp](https://github.com/mstan/SuperMetro
 All credit for the recompilation, the framework and the widescreen renderer goes to the
 original authors — see [CREDITS.md](CREDITS.md).
 
+## v0.5.0 (r23) — 2026-12-28
+
+Download: [downloads/SuperMetroid-Vita-r23.vpk](downloads/SuperMetroid-Vita-r23.vpk)
+
+Builds r22 to r23 were test builds; r23 is released as **v0.5.0**. It has been tested on
+hardware, but not exhaustively.
+
+### New: options menu (Select + L)
+Press **Select + L** in game to open a panel over the paused game.
+
+- **D-pad Up/Down** picks a row, **Left/Right** or **Circle** changes it, **Cross** or
+  **Start** closes the menu.
+- Settings are saved to `ux0:data/SuperMetroidRecomp/vita-options.ini` (widescreen,
+  scaling and HUD go to `sm-video.ini`) and come back on the next launch.
+- The menu header shows the version.
+
+| Option | What it does |
+|---|---|
+| Quick save / Quick load | Saves or loads a state in a dedicated quick slot. The slot also shows as QUICK in the Select + R save-state browser |
+| Rewind | Opens the rewind filmstrip. Turn on **Rewind rec** first; it keeps the last 15 seconds |
+| Widescreen | Off / 16:9 |
+| Scaling | **Fill** (stretched to the screen, default) · **Integer** (exact 2x, square pixels, borders) · **Int wide** (2x; in 16:9 the view widens to fill the screen's width — shows more of each room but is the heaviest mode) · **Sharp** (2x sharp pixels, then smoothed to fill the screen) |
+| Scanlines | Off / Light / Strong. Only in **Integer** and **Int wide**, where every SNES line is exactly two screen rows; greyed out in the other modes |
+| Colour | Original / CRT (the SNES-on-TV gamma curve, with the darkest shades kept visible on the Vita 1000's OLED). Works in every scaling mode |
+| Brightness | 80–120%. Raise it to make up for scanlines |
+| HUD | In 16:9: energy and minimap at the screen edges, or centred |
+| FPS | Frame-rate counter, top left |
+| Perf HUD | Live readout, top left: `G` game, `S` sound, `D` drawing (ms per frame), `slow` frames over 18 ms, `crk` audio crackles |
+| Perf log | Timing lines in `log.txt` every 5 seconds, for bug reports |
+| Pacing | Vsync (smoothest, default) / Timer (the SNES's own 60.1 Hz) |
+| Rewind rec | Keeps snapshots for Rewind. Costs some speed, so it is off by default |
+| Inf energy | Keeps Samus at full energy (session only) |
+| Touch | Turns all the touch-screen double-tap shortcuts on or off |
+
+For a CRT look: **Scaling Integer** (or Int wide), **Scanlines Strong**, **Colour CRT**,
+**Brightness 110–120%**.
+
+### New: scaling and touch shortcut
+- Four scaling modes (see the table). **Double-tap the top edge** of the touch screen to
+  cycle them without opening the menu.
+- The left-half (16:9) and right-half (infinite energy) double taps still work below
+  that top strip.
+
+### Performance
+- **Sound emulation is cheaper.** The sound CPU now runs a whole instruction at a time and
+  moves the sound chip, timers and pending messages forward in one step, instead of
+  doing all of that on each of its ~17,000 clock ticks per frame. The output is
+  bit-identical (checked against the old code over 240 million cycles). Voices at zero
+  volume skip their sample smoothing. Sound work dropped from about 6.5–9 ms to
+  4–5.5 ms per frame on the Vita.
+- **Fewer hitches and crackles.** Log lines and battery-save writes used to run on the
+  game thread and stalled one frame every few seconds, often for half a second. They now
+  run on a low-priority background thread. Audio underflows (crackles) went from 88 in
+  13 minutes to 5 in 19 minutes of play in Fill mode.
+- **Pacing follows the Vita's vsync** (60.000 Hz) instead of a timer at the SNES's
+  60.1 Hz, so frames are no longer delivered on two alternating rhythms.
+- **Rooms with several enemies:** the five shared enemy collision routines now run as
+  native code instead of in the interpreter.
+- Measured on Fill across Brinstar and the Kraid fight: about 1 frame in 100 misses a
+  vsync.
+
+### Fixes
+- Item and save message boxes no longer show copies in the 16:9 side areas.
+- Menus and the save-state browser no longer set off the hang watchdog (a deliberate
+  crash after 10 seconds without a frame) and respond at full speed.
+
+### Diagnostics (Perf log on)
+- `[slow]` lines break down every frame over 35 ms (game, sound, drawing, waiting).
+- `[interp-hot]` and `[interp-pc]` list the routines that still run in the interpreter.
+- Every options-menu change is logged.
+- The old files still work: an empty `profile` file turns the Perf log on, and an empty
+  `pacing_timer` file selects Timer pacing.
+
+### Known issues
+- Door transitions still stall for one or two frames (about 0.1–0.15 s). The new
+  `[slow]` lines are there to find the cause.
+- **Int wide** asks the second CPU core for about 2.6 ms more per frame and drops
+  frames in heavy rooms. Fill and Integer are smoother.
+- The main gameplay loop still runs in the interpreter (about 1.3 ms per frame); it is
+  kept there because item message boxes pause inside it.
+- Select + L can open the menu by accident mid-game (Select switches weapons, L aims).
+- Scanlines on the Vita's dense screen look subtle; they are not available in Fill.
+- A full playthrough has not been verified on the Vita.
+
 ## r21 — 2026-10-27
 
 Download: [downloads/SuperMetroid-Vita-r21.vpk](downloads/SuperMetroid-Vita-r21.vpk)
